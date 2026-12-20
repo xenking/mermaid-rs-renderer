@@ -201,6 +201,7 @@ fn vector_scene_replays_like_original_svg_for_all_diagrams() {
         );
         for (id, c) in scene.commands.iter().enumerate() {
             match c {
+            SceneCommand::BitmapGlyph { .. } => panic!("expected vector-only fixture"),
             SceneCommand::FillPath{path,paint,fill_rule}=>{
                 let fill=match paint {
                     Paint::Solid(c)=>format!(r#"fill="rgb({},{},{})" fill-opacity="{}""#,c.r,c.g,c.b,c.a),
@@ -324,4 +325,19 @@ fn c4_person_icons_are_vectors_in_shared_svg_output() {
     assert_eq!(svg.matches("c4-person-icon").count(), 2);
     assert!(!svg.contains("<image"));
     assert!(!normalize_svg(&svg).unwrap().commands.is_empty());
+}
+
+#[test]
+fn mixed_emoji_preserves_distinct_label_outlines() {
+    let a = svg(r#"<text y="40" x="8" font-family="Menlo, sans-serif">✅ Готово</text>"#);
+    let b = svg(r#"<text y="40" x="8" font-family="Menlo, sans-serif">✅ Отказ!</text>"#);
+    #[cfg(target_os = "macos")]
+    assert!(a.commands.iter().any(|c| matches!(
+        c, SceneCommand::BitmapGlyph { png, width, height, .. }
+            if png.starts_with(b"\x89PNG") && *width > 0. && *height > 0.
+    )));
+    assert!(
+        paths(&a) != paths(&b),
+        "different labels turned into the same glyphs"
+    );
 }

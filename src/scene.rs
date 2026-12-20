@@ -23,6 +23,14 @@ pub struct Scene {
 /// Drawing and balanced graphics-state commands. Paths never require stroking.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneCommand {
+    /// A PNG glyph from an installed color font, with canvas-local bounds.
+    BitmapGlyph {
+        png: Arc<Vec<u8>>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
     FillPath {
         path: Vec<PathCommand>,
         paint: Paint,
@@ -113,6 +121,16 @@ pub enum Paint {
 static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
     let mut db = usvg::fontdb::Database::new();
     db.load_system_fonts();
+    // LastResort claims complete Unicode coverage but draws placeholder
+    // boxes. usvg then replaces the entire run, including supported letters.
+    let placeholders: Vec<_> = db
+        .faces()
+        .filter(|face| face.post_script_name == "LastResort")
+        .map(|face| face.id)
+        .collect();
+    for id in placeholders {
+        db.remove_face(id);
+    }
     // Minimal Linux installations can have fonts but no fontconfig aliases,
     // leaving fontdb's default Arial/Times New Roman families unresolved.
     let fallback = [
@@ -166,8 +184,8 @@ static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
 /// System fonts must be installed for labels to resolve.
 ///
 /// Returns an error for invalid Mermaid or unsupported vector effects rather
-/// than silently rasterizing. Embedded images (including bitmap-only glyphs),
-/// radial gradients, patterns, masks, filters and complex clip unions are not
+/// than silently rasterizing. Bitmap-only PNG glyphs pass through from fonts.
+/// Embedded images, radial gradients, patterns, masks, filters and complex clip unions are not
 /// supported. None are required by the standard diagram fixtures.
 ///
 /// ```
@@ -203,11 +221,21 @@ fn normalize_svg(svg: &str) -> Result<Scene> {
         height: tree.size().height(),
         commands: Vec::new(),
     };
-    group(tree.root(), Transform::identity(), &mut scene.commands)?;
+    group(
+        tree.root(),
+        Transform::identity(),
+        false,
+        &mut scene.commands,
+    )?;
     Ok(scene)
 }
 
-fn group(g: &usvg::Group, parent: Transform, out: &mut Vec<SceneCommand>) -> Result<()> {
+fn group(
+    g: &usvg::Group,
+    parent: Transform,
+    in_text: bool,
+    out: &mut Vec<SceneCommand>,
+) -> Result<()> {
     ensure!(
         g.mask().is_none() && g.filters().is_empty(),
         "vector scene does not support masks or filters"
@@ -232,11 +260,28 @@ fn group(g: &usvg::Group, parent: Transform, out: &mut Vec<SceneCommand>) -> Res
     };
     for node in g.children() {
         match node {
-            usvg::Node::Group(g) => group(g, ts, out)?,
-            usvg::Node::Text(t) => group(t.flattened(), ts, out)?,
+            usvg::Node::Group(g) => group(g, ts, in_text, out)?,
+            usvg::Node::Text(t) => group(t.flattened(), ts, true, out)?,
             usvg::Node::Path(p) if p.is_visible() => path(p, ts, out)?,
             usvg::Node::Path(_) => {}
-            usvg::Node::Image(_) => bail!("vector scene does not support images or bitmap glyphs"),
+            usvg::Node::Image(image) if in_text => {
+                let usvg::ImageKind::PNG(png) = image.kind() else {
+                    bail!("unsupported font glyph format")
+                };
+                let bounds = image
+                    .size()
+                    .to_rect(0., 0.)
+                    .and_then(|r| r.transform(ts))
+                    .context("invalid font glyph bounds")?;
+                out.push(SceneCommand::BitmapGlyph {
+                    png: Arc::clone(png),
+                    x: bounds.x(),
+                    y: bounds.y(),
+                    width: bounds.width(),
+                    height: bounds.height(),
+                });
+            }
+            usvg::Node::Image(_) => bail!("vector scene does not support embedded images"),
         }
     }
     for _ in 0..clips {

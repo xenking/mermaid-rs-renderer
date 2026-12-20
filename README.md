@@ -552,7 +552,9 @@ has no dependency on `resvg` unless the separate `png` feature is enabled.
 - All 23 current diagram kinds are covered by scene regression fixtures. C4
   person icons now use a shared vector silhouette instead of an embedded PNG,
   so both SVG and Scene output remain vector at every scale.
-- Embedded images/bitmap glyphs, radial gradients, patterns, masks, filters,
+- Bitmap-only color fonts can supply a `BitmapGlyph` command with the original
+  PNG and its canvas bounds. Draw it upright inside those bounds.
+- Embedded images, radial gradients, patterns, masks, filters,
   other blend modes and complex clip unions return errors rather than trigger
   raster fallback. No implicit opaque background is added beyond the existing
   SVG emitter's theme background.

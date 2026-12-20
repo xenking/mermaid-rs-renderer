@@ -29,6 +29,18 @@ fn validate(scene: &Scene) {
                 }
                 path
             }
+            SceneCommand::BitmapGlyph {
+                png,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                assert!(png.starts_with(b"\x89PNG"));
+                assert!(x.is_finite() && y.is_finite());
+                assert!(*width > 0. && *height > 0.);
+                continue;
+            }
             SceneCommand::PushClip { path, .. } => {
                 stack.push("clip");
                 path
