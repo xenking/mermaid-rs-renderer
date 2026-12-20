@@ -211,10 +211,35 @@ fn normalize_svg(svg: &str) -> Result<Scene> {
         !svg.contains("<text") || FONTS.faces().next().is_some(),
         "vector scene labels require installed system fonts"
     );
-    let options = usvg::Options {
+    let mut options = usvg::Options {
         fontdb: Arc::clone(&FONTS),
         ..Default::default()
     };
+    // A broad fallback face that also covers a label's letters replaces
+    // the whole run in usvg. Prefer an emoji face for the missing symbol.
+    let emoji = FONTS.query(&usvg::fontdb::Query {
+        families: &[
+            usvg::fontdb::Family::Name("Apple Color Emoji"),
+            usvg::fontdb::Family::Name("Noto Color Emoji"),
+        ],
+        ..Default::default()
+    });
+    if let Some(emoji) = emoji {
+        let fallback = options.font_resolver.select_fallback;
+        options.font_resolver.select_fallback = Box::new(move |ch, used, db| {
+            if !used.contains(&emoji)
+                && db
+                    .with_face_data(emoji, |data, index| {
+                        ttf_parser::Face::parse(data, index).ok()?.glyph_index(ch)
+                    })
+                    .flatten()
+                    .is_some()
+            {
+                return Some(emoji);
+            }
+            fallback(ch, used, db)
+        });
+    }
     let tree = usvg::Tree::from_str(svg, &options).context("normalizing vector scene SVG")?;
     let mut scene = Scene {
         width: tree.size().width(),
