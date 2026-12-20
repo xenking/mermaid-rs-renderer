@@ -341,3 +341,16 @@ fn mixed_emoji_preserves_distinct_label_outlines() {
         "different labels turned into the same glyphs"
     );
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn symbol_fallback_keeps_the_requested_label_font() {
+    let a = svg(r#"<text y="40" x="8" font-family="Menlo">⏳ Ожидание</text>"#);
+    let b = svg(r#"<text y="40" x="8" font-family="Menlo">✅ Ожидание</text>"#);
+    assert!(
+        a.commands
+            .iter()
+            .any(|c| matches!(c, SceneCommand::BitmapGlyph { .. }))
+    );
+    assert_eq!(paths(&a), paths(&b));
+}
